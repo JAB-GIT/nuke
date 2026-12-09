@@ -21,6 +21,7 @@ python3 -m PyInstaller \
     --windowed \
     --name Nuke \
     --osx-bundle-identifier com.nuke.desktopprank \
+    --collect-data pygame \
     --hidden-import platform_mac \
     --hidden-import rumps \
     --hidden-import AppKit \
@@ -37,6 +38,12 @@ python3 -m PyInstaller \
     --exclude-module PyQt6 \
     --exclude-module PySide6 \
     main.py
+
+echo "[INFO] Verificando recursos de pygame (pygame_icon.bmp para SDL2 Metal)..."
+if ! find "dist/Nuke.app" -name "pygame_icon*" | grep -q .; then
+    echo "[ERROR] Falta pygame_icon* dentro de dist/Nuke.app (requerido por pygame._sdl2.video.Window)."
+    exit 1
+fi
 
 PLIST="dist/Nuke.app/Contents/Info.plist"
 

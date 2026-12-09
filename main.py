@@ -486,13 +486,18 @@ def _acquire_single_instance_mutex():
 def _run_overlay_worker(debug: bool = False) -> None:
     """
     Proceso worker dedicado a SDL2/Metal para macOS:
-    Mantiene pre-calentadas las ventanas GPU ocultas en su propio Main Thread
-    y duerme bloqueado en stdin (0.0 % CPU) hasta recibir 'TRIGGER'.
+    Mantiene pre-calentadas las ventanas GPU ocultas en su propio Main Thread.
+    IMPORTANTE: La lectura bloqueante de `sys.stdin` corre en un hilo secundario
+    y despierta al hilo principal mediante `pygame.event.post()`, mientras el
+    hilo principal duerme en `pygame.event.wait()` (bombeando el RunLoop nativo
+    de Cocoa con 0 % CPU, evitando ventanas congeladas y el disco de colores).
     """
     if sys.platform == "darwin":
         import platform_mac
         platform_mac.hide_dock_icon()
 
+    os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
+    import pygame
     from engine import NukeEngine
 
     engine = NukeEngine(
@@ -506,14 +511,39 @@ def _run_overlay_worker(debug: bool = False) -> None:
         debug_log=debug,
     )
     engine.prepare()
+
+    ev_trigger = pygame.event.custom_type()
+    ev_quit = pygame.event.custom_type()
+
+    def _stdin_reader() -> None:
+        try:
+            for line in sys.stdin:
+                cmd = line.strip().upper()
+                if cmd == "QUIT":
+                    pygame.event.post(pygame.event.Event(ev_quit))
+                    return
+                if cmd == "TRIGGER":
+                    pygame.event.post(pygame.event.Event(ev_trigger))
+        except Exception:
+            pass
+        # EOF en stdin -> cerrar worker limpiamente
+        try:
+            pygame.event.post(pygame.event.Event(ev_quit))
+        except Exception:
+            pass
+
+    reader = threading.Thread(target=_stdin_reader, name="NukeStdinReader", daemon=True)
+    reader.start()
+
     print("READY", flush=True)
 
     try:
-        for line in sys.stdin:
-            cmd = line.strip().upper()
-            if cmd == "QUIT":
+        while True:
+            # pygame.event.wait() delega en el RunLoop de Cocoa (0.0 % CPU y 0 beachball)
+            ev = pygame.event.wait()
+            if ev.type == ev_quit or ev.type == pygame.QUIT:
                 break
-            if cmd == "TRIGGER":
+            if ev.type == ev_trigger:
                 try:
                     engine.trigger(rearm_after=True)
                 finally:

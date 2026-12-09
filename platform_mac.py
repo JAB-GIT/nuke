@@ -231,12 +231,12 @@ def configure_overlay_nswindow(title: str) -> None:
         return
     try:
         app = AppKit.NSApplication.sharedApplication()
-        target = None
-        for win in app.windows():
-            if str(win.title()) == title:
-                target = win
-                break
-        if target is None:
+        wins = list(app.windows())
+        targets = [w for w in wins if str(w.title()) == title]
+        if not targets:
+            # Fallback seguro: el proceso worker solo posee ventanas overlay
+            targets = [w for w in wins if w.isVisible()]
+        if not targets:
             return
 
         level = int(Quartz.CGShieldingWindowLevel())
@@ -245,12 +245,60 @@ def configure_overlay_nswindow(title: str) -> None:
             | AppKit.NSWindowCollectionBehaviorFullScreenAuxiliary
             | AppKit.NSWindowCollectionBehaviorStationary
         )
-        target.setLevel_(level)
-        target.setCollectionBehavior_(behavior)
-        target.setHasShadow_(False)
-        target.setOpaque_(True)
-        target.setHidesOnDeactivate_(False)
-        target.orderFrontRegardless()
+        for target in targets:
+            target.setLevel_(level)
+            target.setCollectionBehavior_(behavior)
+            target.setHasShadow_(False)
+            target.setOpaque_(True)
+            target.setHidesOnDeactivate_(False)
+            target.orderFrontRegardless()
+    except Exception:
+        pass
+
+
+def hide_overlay_nswindows(titles: Optional[Set[str]] = None) -> None:
+    """
+    Retira inmediatamente las NSWindow del compositor WindowServer (`orderOut_`)
+    y vacía la cola de eventos de AppKit/Cocoa para que nunca quede una ventana
+    fantasma ni aparezca el disco de colores.
+    """
+    if not _HAS_PYOBJC:
+        return
+    try:
+        app = AppKit.NSApplication.sharedApplication()
+        for win in list(app.windows()):
+            if titles is None or str(win.title()) in titles:
+                try:
+                    win.setLevel_(AppKit.NSNormalWindowLevel)
+                    win.orderOut_(None)
+                except Exception:
+                    pass
+    except Exception:
+        pass
+
+
+def flush_cocoa_events(ticks: int = 4) -> None:
+    """Bombea brevemente el RunLoop de Cocoa para comprometer cierres de NSWindow."""
+    if not _HAS_PYOBJC:
+        return
+    try:
+        import Foundation  # type: ignore
+        app = AppKit.NSApplication.sharedApplication()
+        runloop = Foundation.NSRunLoop.currentRunLoop()
+        for _ in range(ticks):
+            # Procesar cualquier evento pendiente de AppKit sin bloquear
+            while True:
+                ev = app.nextEventMatchingMask_untilDate_inMode_dequeue_(
+                    AppKit.NSEventMaskAny,
+                    None,
+                    Foundation.NSDefaultRunLoopMode,
+                    True,
+                )
+                if ev is None:
+                    break
+                app.sendEvent_(ev)
+            app.updateWindows()
+            runloop.runUntilDate_(Foundation.NSDate.dateWithTimeIntervalSinceNow_(0.008))
     except Exception:
         pass
 

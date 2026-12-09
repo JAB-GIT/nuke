@@ -22,6 +22,7 @@ Características clave:
 from __future__ import annotations
 
 import ctypes
+import gc
 import math
 import os
 import random
@@ -960,6 +961,9 @@ class NukeEngine:
                         "shock_tex": sh_tex,
                     })
                 self._mac_standby_slots = slots
+                if _pmac is not None:
+                    pygame.event.pump()
+                    _pmac.flush_cocoa_events(ticks=2)
             except Exception as exc:
                 self._log(f"No se pudo pre-calentar Metal en macOS: {exc}")
                 self._dispose_standby_gpu()
@@ -2117,6 +2121,7 @@ class NukeEngine:
 
                 win.show()
                 if _pmac is not None:
+                    pygame.event.pump()
                     _pmac.configure_overlay_nswindow(slot["title"])
 
                 bg_tex.draw(dstrect=(0, 0, mw, mh))
@@ -2440,8 +2445,22 @@ class NukeEngine:
             if aborted and pygame.mixer.get_init():
                 pygame.mixer.fadeout(150)
 
+            # 1. Retirar inmediatamente las NSWindow del compositor WindowServer
+            titles = {slot["title"] for slot in slots if "title" in slot}
+            for slot in slots:
+                win = slot.get("window")
+                if win is not None:
+                    try:
+                        win.hide()
+                    except Exception:
+                        pass
+            if _pmac is not None:
+                _pmac.hide_overlay_nswindows(titles)
+
+            # 2. Liberar todas las referencias de GPU/fragmentos y destruir ventanas SDL2
             for ms in mon_states:
                 ms["fragments"].clear()
+            mon_states.clear()
             for slot in slots:
                 slot["bg_tex"] = None
                 slot["smoke_texs"] = []
@@ -2450,12 +2469,20 @@ class NukeEngine:
                 slot["shock_tex"] = None
                 slot["renderer"] = None
                 win = slot.get("window")
+                slot["window"] = None
                 if win is not None:
                     try:
                         win.destroy()
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        self._log(f"Aviso destruyendo ventana macOS: {exc}")
+            slots.clear()
+            gc.collect()
+
+            # 3. Vaciar eventos SDL y RunLoop de Cocoa para garantizar cierre instantáneo
             pygame.event.clear()
+            pygame.event.pump()
+            if _pmac is not None:
+                _pmac.flush_cocoa_events(ticks=5)
 
     # -----------------------------------------------------------------------
     # Backend 2: Fallback software (entornos sin aceleración D3D/OpenGL)
@@ -2711,7 +2738,11 @@ class NukeEngine:
         finally:
             if aborted and pygame.mixer.get_init():
                 pygame.mixer.fadeout(150)
+            if _IS_MACOS and _pmac is not None:
+                _pmac.hide_overlay_nswindows()
             pygame.display.quit()
+            if _IS_MACOS and _pmac is not None:
+                _pmac.flush_cocoa_events(ticks=5)
             pygame.display.init()
 
     def shutdown(self) -> None:
