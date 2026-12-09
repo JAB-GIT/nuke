@@ -1,0 +1,9 @@
+pygame>=2.6.0
+numpy>=1.26.0
+mss>=9.0.1
+Pillow>=10.0.0
+rumps>=0.4.0
+pynput>=1.7.7
+pyobjc-framework-Cocoa>=10.0
+pyobjc-framework-Quartz>=10.0
+pyinstaller>=6.0.0
